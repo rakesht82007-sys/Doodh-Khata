@@ -1,0 +1,38 @@
+name: Extract Doodh Khata Source Files
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract source archive
+        run: |
+          mkdir extracted
+          unzip -q Doodh-Khata-Android-Project.zip -d extracted
+          test -f extracted/settings.gradle
+          test -d extracted/app
+          cp extracted/settings.gradle ./settings.gradle
+          cp extracted/build.gradle ./build.gradle
+          cp extracted/gradle.properties ./gradle.properties
+          rm -rf ./app
+          cp -R extracted/app ./app
+
+      - name: Commit extracted Android source
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add settings.gradle build.gradle gradle.properties app
+          if git diff --cached --quiet; then
+            echo "No source changes to commit."
+          else
+            git commit -m "Extract Android project source files"
+            git push
+          fi
