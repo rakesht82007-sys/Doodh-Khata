@@ -1,0 +1,187 @@
+from pathlib import Path
+import re
+
+main = Path("project/app/src/main/java/com/doodhkhata/app/MainActivity.java")
+s = main.read_text()
+
+# Keep all reporting functions, but present them from one Reports dropdown.
+for line in [
+    'page.addView(button("Monthly bill & date-wise records",()->showBills()));',
+    'page.addView(button("Edit all saved records",()->showAllRecords()));',
+    'page.addView(button("Consumption charts",()->showCharts()));',
+    'page.addView(button("Export monthly CSV / PDF",()->chooseExport()));',
+    'page.addView(button("Backup database (CSV)",()->exportCsv(true)));'
+]:
+    s = s.replace(line, "")
+
+anchor = 'page.addView(button("SEND ORDER ON WHATSAPP",()->sendWhatsApp()));'
+if anchor not in s:
+    anchor = 'page.addView(button("SEND ORDER ON WHATSAPP",()->sendWhatsApp()));'
+if 'showReportsMenu()' not in s:
+    if anchor not in s:
+        raise SystemExit("Could not find the WhatsApp button to place Reports and Backup controls.")
+    s = s.replace(anchor, anchor + '''
+        page.addView(button("REPORTS  ▼",()->showReportsMenu()));
+        page.addView(button("BACKUP & RESTORE",()->showBackupRestore()));''', 1)
+
+if 'void showReportsMenu()' not in s:
+    methods = r"""
+    static final int REQ_BACKUP_EXPORT = 7101;
+    static final int REQ_BACKUP_IMPORT = 7102;
+
+    void showReportsMenu(){
+        String[] items={"Monthly bill & date-wise records","Edit all saved records","Consumption charts","Export monthly CSV / PDF"};
+        new AlertDialog.Builder(this).setTitle("Reports").setItems(items,(dialog,which)->{
+            if(which==0)showBills();
+            else if(which==1)showAllRecords();
+            else if(which==2)showCharts();
+            else chooseExport();
+        }).show();
+    }
+
+    void showBackupRestore(){
+        base("Backup & Restore");
+        page.addView(text("Create a complete backup of milk entries, payment status, current settings and all historical milk rates. Save it to your phone and restore it whenever required.",15,false));
+        page.addView(button("CREATE BACKUP FILE",()->startBackupExport()));
+        page.addView(button("RESTORE FROM BACKUP FILE",()->startBackupImport()));
+        page.addView(button("Back to Home",()->showHome()));
+    }
+
+    void startBackupExport(){
+        try{
+            Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/json");
+            i.putExtra(Intent.EXTRA_TITLE,"DoodhKhata-Backup-"+new SimpleDateFormat("yyyyMMdd-HHmmss",Locale.US).format(new Date())+".json");
+            startActivityForResult(i,REQ_BACKUP_EXPORT);
+        }catch(Exception e){msg("Could not open file saver: "+e.getMessage());}
+    }
+
+    void startBackupImport(){
+        try{
+            Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/json");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(i,REQ_BACKUP_IMPORT);
+        }catch(Exception e){msg("Could not open file picker: "+e.getMessage());}
+    }
+
+    org.json.JSONObject createBackupJson() throws Exception{
+        org.json.JSONObject root=new org.json.JSONObject();
+        root.put("format","DoodhKhataBackup");
+        root.put("version",1);
+        root.put("created_at",new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss",Locale.US).format(new Date()));
+
+        org.json.JSONArray orders=new org.json.JSONArray();
+        Cursor c=db.getReadableDatabase().rawQuery("SELECT date,reg_qty,cow_qty,payment FROM orders ORDER BY date",null);
+        while(c.moveToNext()){
+            org.json.JSONObject row=new org.json.JSONObject();
+            row.put("date",c.getString(0)); row.put("reg_qty",c.getDouble(1));
+            row.put("cow_qty",c.getDouble(2)); row.put("payment",c.getString(3));
+            orders.put(row);
+        }
+        c.close();
+
+        org.json.JSONArray settings=new org.json.JSONArray();
+        c=db.getReadableDatabase().rawQuery("SELECT key,value FROM settings ORDER BY key",null);
+        while(c.moveToNext()){
+            org.json.JSONObject row=new org.json.JSONObject();
+            row.put("key",c.getString(0)); row.put("value",c.getString(1)); settings.put(row);
+        }
+        c.close();
+
+        org.json.JSONArray rates=new org.json.JSONArray();
+        c=db.getReadableDatabase().rawQuery("SELECT start_date,reg_rate,cow_rate FROM rates ORDER BY start_date,id",null);
+        while(c.moveToNext()){
+            org.json.JSONObject row=new org.json.JSONObject();
+            row.put("start_date",c.getString(0)); row.put("reg_rate",c.getDouble(1));
+            row.put("cow_rate",c.getDouble(2)); rates.put(row);
+        }
+        c.close();
+
+        root.put("orders",orders); root.put("settings",settings); root.put("rates",rates);
+        return root;
+    }
+
+    void saveBackupToUri(Uri uri){
+        try{
+            OutputStream out=getContentResolver().openOutputStream(uri);
+            if(out==null)throw new Exception("Unable to open the selected file");
+            OutputStreamWriter writer=new OutputStreamWriter(out,"UTF-8");
+            writer.write(createBackupJson().toString(2));
+            writer.flush(); writer.close();
+            msg("Complete backup saved successfully.");
+        }catch(Exception e){msg("Backup failed: "+e.getMessage());}
+    }
+
+    String readBackupFromUri(Uri uri) throws Exception{
+        InputStream in=getContentResolver().openInputStream(uri);
+        if(in==null)throw new Exception("Unable to read the selected file");
+        BufferedReader reader=new BufferedReader(new InputStreamReader(in,"UTF-8"));
+        StringBuilder b=new StringBuilder(); String line;
+        while((line=reader.readLine())!=null)b.append(line);
+        reader.close(); return b.toString();
+    }
+
+    void confirmRestore(Uri uri){
+        new AlertDialog.Builder(this)
+            .setTitle("Restore backup?")
+            .setMessage("Restoring will replace the records, rates and settings currently in this new app with the contents of the selected backup. Create a backup of the current app first if you need to keep it.")
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Restore",(dialog,which)->{
+                try{restoreBackupJson(new org.json.JSONObject(readBackupFromUri(uri)));showHome();msg("Backup restored successfully.");}
+                catch(Exception e){msg("Restore failed. Existing data was not changed: "+e.getMessage());}
+            }).show();
+    }
+
+    void restoreBackupJson(org.json.JSONObject root) throws Exception{
+        if(!"DoodhKhataBackup".equals(root.optString("format")) || root.optInt("version",0)!=1)
+            throw new Exception("This is not a supported Doodh Khata backup.");
+        org.json.JSONArray orders=root.getJSONArray("orders");
+        org.json.JSONArray settings=root.getJSONArray("settings");
+        org.json.JSONArray rates=root.getJSONArray("rates");
+        SQLiteDatabase w=db.getWritableDatabase();
+        w.beginTransaction();
+        try{
+            w.delete("orders",null,null); w.delete("settings",null,null); w.delete("rates",null,null);
+            for(int i=0;i<orders.length();i++){
+                org.json.JSONObject row=orders.getJSONObject(i);
+                String date=row.getString("date");
+                if(date.trim().isEmpty())throw new Exception("A backup record has no date.");
+                ContentValues v=new ContentValues();
+                v.put("date",date); v.put("reg_qty",row.getDouble("reg_qty"));
+                v.put("cow_qty",row.getDouble("cow_qty")); v.put("payment",row.optString("payment","Unpaid"));
+                w.insertOrThrow("orders",null,v);
+            }
+            for(int i=0;i<settings.length();i++){
+                org.json.JSONObject row=settings.getJSONObject(i);
+                ContentValues v=new ContentValues(); v.put("key",row.getString("key")); v.put("value",row.optString("value",""));
+                w.insertOrThrow("settings",null,v);
+            }
+            for(int i=0;i<rates.length();i++){
+                org.json.JSONObject row=rates.getJSONObject(i);
+                ContentValues v=new ContentValues(); v.put("start_date",row.getString("start_date"));
+                v.put("reg_rate",row.getDouble("reg_rate")); v.put("cow_rate",row.getDouble("cow_rate"));
+                w.insertOrThrow("rates",null,v);
+            }
+            w.setTransactionSuccessful();
+        }finally{w.endTransaction();}
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode,int resultCode,Intent data){
+        super.onActivityResult(requestCode,resultCode,data);
+        if(resultCode!=RESULT_OK || data==null || data.getData()==null)return;
+        Uri uri=data.getData();
+        if(requestCode==REQ_BACKUP_EXPORT)saveBackupToUri(uri);
+        else if(requestCode==REQ_BACKUP_IMPORT)confirmRestore(uri);
+    }
+"""
+    marker = "    void showSettings(){"
+    if marker not in s:
+        raise SystemExit("Could not find settings method to add Backup & Restore functions.")
+    s = s.replace(marker, methods + "\n" + marker, 1)
+
+main.write_text(s)
+print("Added a Reports dropdown and complete JSON Backup & Restore (orders, settings, historical rates).")
