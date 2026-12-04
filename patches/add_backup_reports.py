@@ -217,5 +217,11 @@ if 'void showReportsMenu()' not in s:
         raise SystemExit("Could not find settings method to add Backup & Restore functions.")
     s = s.replace(marker, methods + "\n" + marker, 1)
 
+# Give the separate install a clear launcher name so the existing app remains untouched.
+manifest = Path("project/app/src/main/AndroidManifest.xml")
+manifest_text = manifest.read_text()
+manifest_text = manifest_text.replace('android:label="Doodh Khata"', 'android:label="Doodh Khata (New)"')
+manifest.write_text(manifest_text)
+
 main.write_text(s)
-print("Added a Reports dropdown and complete JSON Backup & Restore (orders, settings, historical rates).")
+print("Added a Reports dropdown, complete JSON Backup & Restore, and legacy CSV restore.")
