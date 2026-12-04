@@ -121,7 +121,7 @@ if 'void showReportsMenu()' not in s:
         if(in==null)throw new Exception("Unable to read the selected file");
         BufferedReader reader=new BufferedReader(new InputStreamReader(in,"UTF-8"));
         StringBuilder b=new StringBuilder(); String line;
-        while((line=reader.readLine())!=null)b.append(line).append('\\n');
+        while((line=reader.readLine())!=null)b.append(line).append('\n');
         reader.close(); return b.toString();
     }
 
