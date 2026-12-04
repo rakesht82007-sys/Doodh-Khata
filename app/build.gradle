@@ -4,11 +4,12 @@ android {
     namespace 'com.doodhkhata.app'
     compileSdk 35
     defaultConfig {
-        applicationId 'com.doodhkhata.app'
+        // Separate installation: leaves the user's currently installed app untouched.
+        applicationId 'com.doodhkhata.app.new'
         minSdk 23
         targetSdk 35
-        versionCode 1
-        versionName '1.0'
+        versionCode 2
+        versionName '2.0'
     }
 }
 
