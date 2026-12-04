@@ -1,6 +1,8 @@
 name: Extract Doodh Khata Source Files
 
 on:
+  push:
+    branches: [feature/backup-reports-safe]
   workflow_dispatch:
 
 permissions:
