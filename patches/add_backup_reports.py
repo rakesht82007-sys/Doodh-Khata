@@ -61,7 +61,8 @@ if 'void showReportsMenu()' not in s:
         try{
             Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("application/json");
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/csv","text/comma-separated-values"});
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivityForResult(i,REQ_BACKUP_IMPORT);
         }catch(Exception e){msg("Could not open file picker: "+e.getMessage());}
@@ -127,12 +128,45 @@ if 'void showReportsMenu()' not in s:
     void confirmRestore(Uri uri){
         new AlertDialog.Builder(this)
             .setTitle("Restore backup?")
-            .setMessage("Restoring will replace the records, rates and settings currently in this new app with the contents of the selected backup. Create a backup of the current app first if you need to keep it.")
+            .setMessage("This will replace milk records in this new app. A complete Doodh Khata JSON backup also restores rates and settings. An older CSV backup restores milk entries and dated rates. Continue only if you want to replace the new app's current records.")
             .setNegativeButton("Cancel",null)
             .setPositiveButton("Restore",(dialog,which)->{
-                try{restoreBackupJson(new org.json.JSONObject(readBackupFromUri(uri)));showHome();msg("Backup restored successfully.");}
-                catch(Exception e){msg("Restore failed. Existing data was not changed: "+e.getMessage());}
+                try{
+                    String raw=readBackupFromUri(uri).trim();
+                    if(raw.startsWith("{"))restoreBackupJson(new org.json.JSONObject(raw));
+                    else restoreLegacyCsv(raw);
+                    showHome();msg("Backup restored successfully.");
+                }catch(Exception e){msg("Restore failed. Existing data was not changed: "+e.getMessage());}
             }).show();
+    }
+
+    void restoreLegacyCsv(String csv) throws Exception{
+        String[] lines=csv.split("\\r?\\n");
+        SQLiteDatabase w=db.getWritableDatabase();
+        w.beginTransaction();
+        int imported=0; String latestDate=""; double latestRegular=76,latestCow=84;
+        try{
+            w.delete("orders",null,null); w.delete("rates",null,null);
+            for(String line:lines){
+                if(line.trim().isEmpty() || line.trim().toLowerCase(Locale.US).startsWith("date,"))continue;
+                String[] v=line.split(",",-1);
+                if(v.length<7)throw new Exception("CSV backup format is not recognised.");
+                String date=v[0].trim();
+                if(!date.matches("\\d{4}-\\d{2}-\\d{2}"))throw new Exception("Invalid date in CSV backup: "+date);
+                double rq=Double.parseDouble(v[1].trim()), rr=Double.parseDouble(v[2].trim());
+                double cq=Double.parseDouble(v[3].trim()), cr=Double.parseDouble(v[4].trim());
+                ContentValues order=new ContentValues();order.put("date",date);order.put("reg_qty",rq);order.put("cow_qty",cq);order.put("payment",v[6].trim().isEmpty()?"Unpaid":v[6].trim());
+                w.insertOrThrow("orders",null,order);
+                ContentValues rate=new ContentValues();rate.put("start_date",date);rate.put("reg_rate",rr);rate.put("cow_rate",cr);
+                w.insert("rates",null,rate);
+                if(date.compareTo(latestDate)>=0){latestDate=date;latestRegular=rr;latestCow=cr;}
+                imported++;
+            }
+            if(imported==0)throw new Exception("No milk records were found in this CSV file.");
+            ContentValues sr=new ContentValues();sr.put("key","regular_rate");sr.put("value",String.valueOf(latestRegular));w.insertWithOnConflict("settings",null,sr,SQLiteDatabase.CONFLICT_REPLACE);
+            ContentValues sc=new ContentValues();sc.put("key","cow_rate");sc.put("value",String.valueOf(latestCow));w.insertWithOnConflict("settings",null,sc,SQLiteDatabase.CONFLICT_REPLACE);
+            w.setTransactionSuccessful();
+        }finally{w.endTransaction();}
     }
 
     void restoreBackupJson(org.json.JSONObject root) throws Exception{
