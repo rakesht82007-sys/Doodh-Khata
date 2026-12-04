@@ -11,12 +11,15 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-      - name: Extract project ZIP
+      - name: Prepare Android project source
         run: |
           mkdir project
-          unzip -q Doodh-Khata-Android-Project.zip -d project
+          cp settings.gradle build.gradle gradle.properties project/
+          cp -R app project/app
       - name: Apply Doodh Khata updates
         run: python3 patches/apply_doodh_khata_updates.py
+      - name: Add Reports dropdown and Backup & Restore
+        run: python3 patches/add_backup_reports.py
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
